@@ -7,10 +7,6 @@ const PER_CAT_MIN = 3;        // always show at least this many items per catego
 const NICE_SCALES = [2, 3, 5, 8, 10, 15, 20, 30, 50, 75, 100];
 const CHAOS = "Metadata/Items/Currency/CurrencyRerollRare";
 const THIN_DEPTH = 600;       // less than this much Ex listed (both sides) = thin, easy-to-move market
-const GAP_MIN = 0.08;         // exchange gap: price differs by at least 8% between currencies
-const GAP_MAX = 1;            // ... and at most 100% (bigger is almost always a bad trade, not a gap)
-const GAP_PAIR_EX = 150;      // each side needs this much Ex traded in the last 6h
-const PAIR_SHORT = ["Ex", "Div", "Chaos"], PAIR_LONG = ["Exalted", "Divine", "Chaos"];
 
 const state = {
   // mode: what price changes are measured against (always the market now).
@@ -166,7 +162,7 @@ function computeAll() {
     for (let i = n - 1; i >= n - 3 && i >= 0; i--) if (it.ds && it.p[i] != null) dep.push((it.ds[i] || 0) + (it.db[i] || 0));
     const depth = dep.length ? median(dep) : null;
     const thin = depth != null && depth < THIN_DEPTH && ![EX, DIV, CHAOS].includes(it.id);
-    rows.push({ ...it, vol, exNow, divNow, chNow, chEx, chDiv, chCh, spike, recentVol: recent, depth, thin, gap: gapOf(it) });
+    rows.push({ ...it, vol, exNow, divNow, chNow, chEx, chDiv, chCh, spike, recentVol: recent, depth, thin });
   }
   // Demand: share of open orders (by value) on the buying side, as 3h medians now and at the
   // start of the window; and the value listed for sale, now vs then.
@@ -204,17 +200,6 @@ function computeAll() {
   const divInCh = dRow && cRow ? { now: dRow.exNow / cRow.exNow, ch: dRow.chCh } : rateStat(divInChS, n, W, k);
   return { rows, mkt, div, chaos, divInCh,
            leagueHours: firstD >= 0 ? n - firstD : 0 };
-}
-
-// Exchange gap: the same item priced differently depending on the currency you pay with
-// (last 6 hours, converted at the hour's rates). Only sides with real trading count.
-function gapOf(it) {
-  if (!it.xp) return null;
-  const sides = [0, 1, 2].filter((k) => it.xp[k] > 0 && it.xp[k + 3] >= 3 && it.xp[k] * it.xp[k + 3] >= GAP_PAIR_EX);
-  if (sides.length < 2) return null;
-  const buy = sides.reduce((a, k) => (it.xp[k] < it.xp[a] ? k : a));
-  const sell = sides.reduce((a, k) => (it.xp[k] > it.xp[a] ? k : a));
-  return { size: it.xp[sell] / it.xp[buy] - 1, buy, sell };
 }
 
 // Hourly market price level (in Ex): for each hour, the weighted median of every liquid item's
@@ -606,8 +591,6 @@ function renderSide(all, shown) {
     .filter((r) => !r.thin && ![EX, DIV, CHAOS].includes(r.id) && r.v.slice(-24).reduce((a, x) => a + (x || 0), 0) >= 24 * 50)
     .filter((r) => { const st = stability(r); return st && st.word === "Choppy"; })
     .sort((a, b) => stability(b).move - stability(a).move).slice(0, 6);
-  const gaps = all.rows.filter((r) => r.gap && r.gap.size >= GAP_MIN && r.gap.size <= GAP_MAX)
-    .sort((a, b) => b.gap.size - a.gap.size).slice(0, 8);
 
   const cats = new Map();
   for (const r of all.rows) { if (!cats.has(r.cat)) cats.set(r.cat, []); cats.get(r.cat).push(r); }
@@ -648,7 +631,6 @@ function renderSide(all, shown) {
       spikes.map((r) => item(r, `${r.spike.toFixed(1)}×<small>${fmtEx(r.recentVol)}</small>`)).join("") || none("Nothing unusual right now.")) +
     section("choppy", `Most choppy <small>last 24h</small> ${info("Liquid items whose price bounces back and forth the most from hour to hour. Timing your trade matters here: buying near the bottom of the band and selling near the top can pay off. Thin markets are left out.")}`,
       choppy.map((r) => { const st = stability(r); return item(r, `<span>${stabilityText(st).replace(" per hour", "")}</span><small>per hour</small>`); }).join("") || none("No choppy markets right now.")) +
-    section("gaps", `Exchange gaps <small>last 6h</small> ${info(HELP.gaps)}`, gapsHtml(gaps, item)) +
     section("cats", `Categories <small>${modeShort}</small>`, catRows);
 
   side.querySelectorAll(".acch").forEach((hd) => {
@@ -669,21 +651,6 @@ function renderSide(all, shown) {
   side.querySelectorAll(".catrow").forEach((el) => {
     el.onclick = () => { state.zoom = el.dataset.zoom; state.focus = null; render(); };
   });
-}
-
-// Rows for the "Exchange gaps" sidebar section, or a note while the data is still building up.
-function gapsHtml(gaps, item) {
-  const xh = state.data.leagues[state.league].xh || 0;
-  const note = (t) => `<div class="empty">${t}</div>`;
-  if (!xh) return note("Collecting prices per currency. The first gaps show after the next hourly update.");
-  const rows = gaps.map((r) => {
-    const g = r.gap, px = (k) => fmtIn(r.xp[k] / rateOf(priceUnit(r)), priceUnit(r));
-    const tip = `Paying with ${PAIR_LONG[g.buy]}: about ${px(g.buy)} each. Paying with ${PAIR_LONG[g.sell]}: about ${px(g.sell)} each.`;
-    return item(r, `<span class="up">+${Math.round(g.size * 100)}%</span><small>${PAIR_SHORT[g.buy]} → ${PAIR_SHORT[g.sell]}</small>`)
-      .replace('<div class="row"', `<div class="row" title="${esc(tip)}"`);
-  }).join("");
-  return (rows || note(`No gaps over ${GAP_MIN * 100}% right now.`)) +
-    (xh < 6 ? note(`Based on ${xh} of 6 hours so far.`) : "");
 }
 
 // The icon for a category row: its most-traded item that has a real icon (else a drawn one).
@@ -901,8 +868,7 @@ function renderDetail() {
           <tr><td>Liquidity ${info(HELP.liquidity)}</td><td>${liq ? `${liq.word}<small class="ft">~${liq.h < 10 ? liq.h.toFixed(1) : Math.round(liq.h)}h of trading listed</small>` : "–"}</td></tr>`}</table></div>
       <div><h3>Traded against <small>last 24h</small> ${info(HELP.pairs)}</h3>
         <div class="pairbar">${r.pairs.map((u, i) => u ? `<i style="width:${(u / total) * 100}%;background:${pairColors[i]}"></i>` : "").join("")}</div>
-        ${r.pairs.map((u, i) => u ? `<div class="pairrow"><span><i style="background:${pairColors[i]}"></i>${pairNames[i]}</span>${i < 3 && r.xp && r.xp[i] ? `<em>${fmtIn(r.xp[i] / rateOf(priceUnit(r)), priceUnit(r))}</em>` : ""}<b>${u / total < 0.01 ? "<1" : Math.round((u / total) * 100)}%</b></div>` : "").join("")}
-        ${r.gap && r.gap.size >= GAP_MIN && r.gap.size <= GAP_MAX ? `<div class="gapnote">Cheaper with ${PAIR_LONG[r.gap.buy]}, worth ${Math.round(r.gap.size * 100)}% more sold for ${PAIR_LONG[r.gap.sell]}.</div>` : ""}
+        ${r.pairs.map((u, i) => u ? `<div class="pairrow"><span><i style="background:${pairColors[i]}"></i>${pairNames[i]}</span><b>${u / total < 0.01 ? "<1" : Math.round((u / total) * 100)}%</b></div>` : "").join("")}
       </div>
     </div>
     ${guidesHtml(r)}`;
@@ -1236,8 +1202,7 @@ const HELP = {
   listed: "Value of all open orders right now: items for sale plus currency offered by buyers.",
   liquidity: "How many hours of normal trading the open orders could cover. Low means a few trades can move the price.",
   buyers: "The split shows how much of that value is buyers vs sellers. More buyers than sellers often pushes the price up.",
-  pairs: "Which currency people paid with in the last 24 hours. 'Other items' means swaps for non-currency items. The price is what it cost through that currency over the last 6 hours, converted at the hour's rates.",
-  gaps: "Items that cost noticeably less when paid with one currency than another (last 6 hours, converted at each hour's rates). E.g. Chaos → Ex: cheaper to buy with Chaos, worth more when sold for Exalted. A hint from hourly data, not a guarantee: the gap may already be gone in game, and trading fees or order sizes can eat it. Hover a row for the prices.",
+  pairs: "Which currency people paid with in the last 24 hours. 'Other items' means swaps for non-currency items.",
   thin: `Under ${THIN_DEPTH} ex listed on both sides: a handful of trades can move the price a lot.`,
   stability: "How much the price bounces back and forth from hour to hour over the last 24h (a steady rise or fall doesn't count). Stable: under ±3%. Normal: ±3–10%. Choppy: over ±10%, so timing your trade matters. The band is the range most hours traded in.",
 };

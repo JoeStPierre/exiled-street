@@ -178,13 +178,13 @@ def build_resolver(src):
 SUMMARY_VERSION = 3
 ACCEPTED_VERSIONS = (2, 3)   # v2 hours (no per-currency prices) are still used, never re-downloaded
 # Per item per hour (summary v3):
-#   [price_ex, units, sell_depth_units, buy_depth_ex, u_ex, u_div, u_chaos, u_other, [px_ex, px_div, px_chaos]]
+#   [price_ex, units, sell_depth_units, buy_depth_ex, u_ex, u_div, u_chaos, u_other]
+# (some v3 hours also carry a 9th, unused field: per-currency prices.)
 # price_ex     robust price: units-weighted median of its markets vs Ex / Divine / Chaos
 # units        units traded vs Ex / Divine / Chaos
 # sell_depth   units listed for sale in those markets (mean of the hour's low/high stock)
 # buy_depth_ex Ex value of the currency listed to buy it
 # u_*          units traded per counter-currency (other = vs non-base items)
-# px_*         (v3) the item's price in Ex when paid with Exalted / Divine / Chaos (0 = no trades)
 
 
 def weighted_median(pairs):
@@ -217,7 +217,6 @@ def summarise_hour(raw):
         if not rates:
             continue
         prices = defaultdict(list)                      # item -> [(price_ex, units)]
-        via = defaultdict(lambda: ([], [], []))         # item -> per base currency [(price_ex, units)]
         units = defaultdict(lambda: [0, 0, 0, 0])       # item -> units vs ex/div/chaos/other
         sell = defaultdict(float)
         buy = defaultdict(float)
@@ -232,7 +231,6 @@ def summarise_hour(raw):
                     buy[item] += stock(m, other) * rates[other]
                     if vi > 0 and vo > 0:
                         prices[item].append((vo * rates[other] / vi, vi))
-                        via[item][BASES.index(other)].append((vo * rates[other] / vi, vi))
                 else:
                     units[item][3] += vi
         res = {}
@@ -244,8 +242,7 @@ def summarise_hour(raw):
             if not price:
                 continue
             u = units[item]
-            px = [0, 0, 0] if item in BASES else [sig(weighted_median(v) or 0) for v in via[item]]
-            res[item] = [sig(price), sum(u) if item == EX else sum(u[:3]), round(sell[item]), round(buy[item]), *u, px]
+            res[item] = [sig(price), sum(u) if item == EX else sum(u[:3]), round(sell[item]), round(buy[item]), *u]
         out[league] = res
     return {"v": SUMMARY_VERSION, "leagues": out}
 
@@ -343,7 +340,6 @@ def build_market_json(start, resolve):
 
     out = {"generated": int(time.time()), "hours": hour_ids, "leagues": {}}
     last24 = hour_ids[-24:]
-    last6 = hour_ids[-6:]
     # Only leagues that are still trading (data in the last 6 hours), biggest first.
     recent = set()
     for h in hour_ids[-6:]:
@@ -372,22 +368,9 @@ def build_market_json(start, resolve):
             meta = resolve(it)
             n_traded = [round(x) for x in u]           # number of this item traded each hour
             row = {"id": it, **meta, "p": p, "v": v, "n": n_traded, "ds": ds, "db": db, "pairs": pairs}
-            # Price paid through each base currency over the last 6 hours (v3 hours only):
-            # [px_ex, px_div, px_chaos, units_ex, units_div, units_chaos].
-            if it not in BASES:
-                via = ([], [], [])
-                for h in last6:
-                    r = summaries[h].get(lg, {}).get(it)
-                    if r and len(r) > 8:
-                        for k in range(3):
-                            if r[8][k] and r[4 + k] > 0:
-                                via[k].append((r[8][k], r[4 + k]))
-                if sum(1 for x in via if x) >= 2:
-                    row["xp"] = [sig(weighted_median(x)) if x else 0 for x in via] + [round(sum(w for _, w in x)) for x in via]
             rows.append(row)
         div = [summaries[h].get(lg, {}).get(DIV, [None])[0] for h in hour_ids]
-        xh = sum(1 for h in last6 if any(len(r) > 8 for r in summaries[h].get(lg, {}).values()))
-        out["leagues"][lg] = {"divine": div, "items": rows, "xh": xh}   # xh: hours with per-currency prices
+        out["leagues"][lg] = {"divine": div, "items": rows}
     os.makedirs(DATA, exist_ok=True)
     tmp = os.path.join(DATA, "market.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

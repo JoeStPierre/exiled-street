@@ -26,11 +26,6 @@ A Finviz-style market map of the Path of Exile 2 Currency Exchange.
   Listed and Buyers, a 24h / 3 days / 7 days range, and "Adjust for market" (on by default)
   to remove the Exalted Orb's own moves. Below: changes over 1h–7d, activity, and what it
   trades against. Ctrl+click a tile to open it on poe2db.
-- **Exchange gaps** (sidebar): items that cost noticeably less (8%+) when paid with one
-  currency than another over the last 6 hours, e.g. "Chaos → Ex" = cheaper bought with Chaos,
-  worth more sold for Exalted. Each side needs real trading (150+ ex). Hover a row for both
-  prices; the detail view's "Traded against" column shows the price through each currency.
-  A hint from hourly data, not a guarantee: the gap may already be gone in game.
 - **Smaller screens**: under 1200px the header splits into two rows; under 900px (tablets) the
   page scrolls with the sidebar under the map; under 600px (phones) the settings open from a
   **Controls** button, the map starts at Top 50, and tapping a tile opens its detail view.
@@ -93,9 +88,6 @@ and doesn't search the same spike again for 20 hours. Without a key this feature
 - An item's hourly price = units-weighted median of its markets against Exalted, Divine and
   Chaos (`volume_traded` ratios), converted to Exalted. One-hour spikes that revert the next
   hour (a stray mispriced trade) are dropped.
-- Per-currency prices (for exchange gaps): the same median, but kept separately for trades
-  against Exalted, Divine and Chaos. Recorded from summary v3 on; older saved hours are still
-  used for everything else and are never downloaded again.
 - Depth = currency listed on both sides (`lowest_stock` / `highest_stock`), valued in Exalted.
 - `--hours N` sets how much history to keep (default 168, up to 720).
 - Names: community RePoE export (maps `Metadata/...` ids to names).
