@@ -1,0 +1,89 @@
+# Every hour: download the newest Currency Exchange digest from GGG, rebuild the data file,
+# and publish the site to GitHub Pages. Saved hours are kept between runs in the Actions cache,
+# so GGG only ever gets the new hour (plus a 7-day download the very first time).
+name: Update prices and publish
+
+on:
+  schedule:
+    - cron: "12 * * * *"        # 12 minutes past every hour (GitHub may start it a bit later)
+  workflow_dispatch:             # "Run workflow" button in the Actions tab
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write                 # for the keep-alive step below
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Restore saved hours
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: market-data-${{ github.run_id }}
+          restore-keys: market-data-
+
+      - name: Download new hours and rebuild data
+        env:
+          # GGG asks tools to identify themselves; this points to the public repository, no personal info.
+          POE_USER_AGENT: "OAuth exiled-street/1.0 (contact: https://github.com/${{ github.repository }})"
+        run: python fetch.py
+
+      - name: Save hours for the next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: market-data-${{ github.run_id }}
+
+      - name: Build the site
+        run: |
+          mkdir -p _site/data
+          cp index.html app.js _site/
+          cp data/market.json _site/data/
+          echo '{}' > _site/data/guides.json   # YouTube guides are off on the public site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      # GitHub pauses scheduled jobs in repositories with no changes for 60 days.
+      # Re-enabling the workflow once a day keeps the hourly updates running.
+      - name: Keep the hourly schedule alive
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H)" = "03" ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update.yml/enable"
+          fi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

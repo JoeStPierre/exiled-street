@@ -1,0 +1,12 @@
+# Built by fetch.py (the online version builds its own copy every hour)
+data/
+_site/
+
+# Private: never publish the YouTube key or local caches
+youtube_key.txt
+*.txt
+*cache*
+
+# Python
+__pycache__/
+*.pyc
