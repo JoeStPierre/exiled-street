@@ -56,6 +56,9 @@ jobs:
         run: |
           mkdir -p _site/data
           cp index.html app.js _site/
+          # Tag the script with the code version, so browsers fetch the new one after every code change.
+          sed -i "s|src=\"app.js\"|src=\"app.js?v=${GITHUB_SHA::7}\"|" _site/index.html
+          grep -q "app.js?v=" _site/index.html
           cp data/market.json _site/data/
           echo '{}' > _site/data/guides.json   # YouTube guides are off on the public site
 
