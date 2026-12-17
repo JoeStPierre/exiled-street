@@ -29,7 +29,7 @@ HOURS_DIR = os.path.join(DATA, "hours")
 
 # GGG asks for this User-Agent shape. Put your own app name / contact here.
 USER_AGENT = os.environ.get(
-    "POE_USER_AGENT", "OAuth exiled-street/0.1 (contact: set-POE_USER_AGENT) prototype"
+    "POE_USER_AGENT", "OAuth exiled-street/1.0 (contact: https://github.com/JoeStPierre/exiled-street)"
 )
 
 CX_URL = "https://web.poecdn.com/api/currency-exchange/poe2"
@@ -333,18 +333,17 @@ def build_market_json(start, resolve):
         s = load_summary(os.path.join(HOURS_DIR, f"{h}.json"))
         summaries[h] = s["leagues"] if s else {}
 
-    leagues = defaultdict(int)
-    for s in summaries.values():
-        for lg, items in s.items():
-            leagues[lg] += len(items)
+    # League size = items traded in its most recent hour (within the last 6 hours), so a new,
+    # busier league becomes the default (listed first) as soon as it out-trades the old one.
+    leagues = {}
+    for h in hour_ids[-6:]:
+        for lg, items in summaries[h].items():
+            leagues[lg] = len(items)
 
     out = {"generated": int(time.time()), "hours": hour_ids, "leagues": {}}
     last24 = hour_ids[-24:]
-    # Only leagues that are still trading (data in the last 6 hours), biggest first.
-    recent = set()
-    for h in hour_ids[-6:]:
-        recent.update(summaries[h])
-    for lg in sorted((l for l in leagues if l in recent and l not in EXCLUDED_LEAGUES), key=lambda k: -leagues[k]):
+    # Only leagues that are still trading (data in the last 6 hours), busiest first.
+    for lg in sorted((l for l in leagues if l not in EXCLUDED_LEAGUES), key=lambda k: -leagues[k]):
         items = set()
         for s in summaries.values():
             items.update(s.get(lg, {}))

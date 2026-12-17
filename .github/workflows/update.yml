@@ -31,6 +31,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # If a code change broke the math, stop here: the site keeps its last good version.
+      - name: Run tests
+        run: |
+          python -m unittest discover tests
+          node --test tests/app.test.mjs
+
       - name: Restore saved hours
         uses: actions/cache/restore@v4
         with:
