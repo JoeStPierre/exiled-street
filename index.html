@@ -222,12 +222,12 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   /* Narrower windows: control labels fold into their ⓘ, so the header stays on one line. */
-  @media (max-width: 1400px) { header .lbltxt { display: none; } }
+  @media (max-width: 1499px) { header .lbltxt { display: none; } }
   /* ---- smaller screens ---- */
   /* Under 1200px: the header becomes two tidy rows (setup + search, then the three view controls). */
   @media (max-width: 1199px) {
     header { row-gap: 10px; }
-    header > h1 { order: 1; } .hlg { order: 2; } #catmenu { order: 3; } #layout { order: 4; }
+    header > h1 { order: 1; } #view { order: 1; } .hlg { order: 2; } #catmenu { order: 3; } #layout { order: 4; }
     #searchbox { order: 5; } #sidetog { order: 6; }
     header::after { content: ""; flex-basis: 100%; height: 0; order: 7; }
     .hrow2 { order: 8; } .hrow2 + .hrow2 { margin-left: 8px; }
@@ -251,8 +251,9 @@
   @media (max-width: 599px) {
     header { padding: 10px; gap: 8px; }
     h1 { font-size: 15px; }
-    #searchbox { order: 2; flex: 1; margin-left: 0; } #search { width: 100%; min-width: 0; }
-    #ctltog { display: inline-flex; align-items: center; gap: 6px; order: 3; }
+    #view { order: 2; }
+    #searchbox { order: 5; flex-basis: 100%; margin-left: 0; } #search { width: 100%; min-width: 0; }
+    #ctltog { display: inline-flex; align-items: center; gap: 6px; order: 3; margin-left: auto; }
     #ctltog[aria-expanded="true"] { color: var(--text); background: #2c3242; }
     #ctltog[aria-expanded="true"] .chev { transform: rotate(180deg); }
     #sidetog { order: 4; }
@@ -282,11 +283,57 @@
     .dprice { order: 4; width: 100%; text-align: left; padding-left: 46px; }
     .dlinks { margin-left: 0; }
   }
+  /* ---- table view ---- */
+  #table { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  #table[hidden], #map[hidden] { display: none; }
+  .tbar { display: flex; align-items: center; gap: 18px; padding: 10px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .tbar b { color: var(--text); }
+  .wonly { cursor: pointer; color: var(--text); }
+  .wonly input { accent-color: var(--accent); margin: 0; }
+  .thint { margin-left: auto; }
+  .tscroll { flex: 1; overflow: auto; }
+  .mt { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+  .mt th { position: sticky; top: 0; z-index: 2; background: #1d2029; color: var(--muted); font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .4px; text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; cursor: pointer; user-select: none; }
+  .mt th:hover { color: var(--text); }
+  .mt th.sorted { color: var(--accent); }
+  .mt td { padding: 7px 10px; border-bottom: 1px solid #232733; text-align: right; white-space: nowrap; }
+  .mt .c-name { text-align: left; white-space: normal; min-width: 200px; }
+  .mt .c-watch { width: 34px; text-align: center; padding-left: 10px; padding-right: 0; }
+  .mt tbody tr { cursor: pointer; }
+  .mt tbody tr:hover td { background: #232734; }
+  .tname { display: flex; align-items: center; gap: 10px; }
+  .tname img, .tname .gicon { width: 22px; height: 22px; flex: none; object-fit: contain; }
+  .tname small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 1px; }
+  .tempty { padding: 30px; text-align: center; }
+  .wstar, .dstar { background: none; border: 0; color: #5b6275; cursor: pointer; padding: 0 2px; line-height: 1; font: inherit; }
+  .wstar { font-size: 15px; }
+  .dstar { font-size: 20px; vertical-align: -2px; margin-left: 6px; }
+  .wstar:hover, .dstar:hover, .wstar.on, .dstar.on { color: var(--accent); }
+  .tile .wmark { position: absolute; top: 3px; left: 5px; color: var(--accent); font-size: 11px; line-height: 1;
+    text-shadow: 0 1px 2px rgba(0,0,0,.8); pointer-events: none; }
+  .dlinks .link + .link { margin-left: 0; }
+  @media (max-width: 899px) {
+    #league { max-width: 140px; } #search { width: 130px; }
+    #table { flex: none; overflow: visible; }
+    .tscroll { overflow: visible; }
+    .mt .c-spike, .mt .c-depth, .mt .c-stab { display: none; }
+  }
+  @media (max-width: 599px) {
+    .mt .c-c1, .mt .c-c24, .mt .c-c168, .mt .c-vol, .mt .c-buyers { display: none; }
+    .mt.ph-c1 .c-c1, .mt.ph-c24 .c-c24, .mt.ph-c168 .c-c168 { display: table-cell; }
+    .mt .c-name { min-width: 0; }
+    .thint { display: none; }
+    .mt td, .mt th { padding-left: 6px; padding-right: 6px; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>Exiled <span>Street</span></h1>
+  <span class="seg" id="view" role="group" aria-label="View"><button data-v="map" class="on">Map</button><button data-v="table">Table</button></span>
   <label class="hctl hlg" title="League"><span class="lbltxt">League</span> <select id="league"></select></label>
   <label class="hctl hrow2"><span class="lbltxt">Change over</span> <span class="info" title="The time span the colours and % changes cover.">ⓘ</span>
     <span class="seg" id="window">
@@ -330,6 +377,7 @@
 <div id="crumb"></div>
 <main>
   <div id="map"><div id="status"><span class="spin" aria-hidden="true"></span>Loading market data…</div></div>
+  <div id="table" hidden></div>
   <aside id="side"></aside>
 </main>
 <footer>

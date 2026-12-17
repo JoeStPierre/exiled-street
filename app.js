@@ -14,6 +14,9 @@ const state = {
   data: null, league: null, window: 24, mode: "market", currency: "auto", colour: "market", topn: 150, size: "sqrt",
   adjust: true,   // detail view: price adjusted for market-wide moves
   search: "", zoom: null, focus: null, scale: 10,
+  view: "map",                       // "map" or "table"
+  sort: { key: "vol", dir: -1 },     // table sort: column key, 1 = ascending, -1 = descending
+  watchOnly: false,                  // table: only starred items
 };
 const $ = (id) => document.getElementById(id);
 
@@ -303,9 +306,14 @@ function fitScale(rows) {
 
 // -------------------------------------------------------------------- render
 function render() {
+  writeHash();
   const map = $("map");
   map.innerHTML = "";
   const all = computeAll();
+  if (state.zoom && !all.rows.some((r) => r.cat === state.zoom)) state.zoom = null;   // e.g. from an old link
+  const tableView = state.view === "table";
+  map.hidden = tableView;
+  $("table").hidden = !tableView;
   // The line under the header only shows when zoomed, searching, or with a note about short league data.
   const early = state.colour !== "demand" && all.leagueHours && state.window > all.leagueHours - 2;
   $("crumb").hidden = !(state.zoom || state.search.trim() || early);
@@ -332,6 +340,17 @@ function render() {
   const hiddenMatches = searching ? allRows.filter((r) => offCats[r.cat] && r.id !== unitId && matches(r)).length : 0;
   state.matches = searching ? [...visible].sort((a, b) => b.vol - a.vol) : null;
   state.scale = fitScale(visible);
+
+  // Table view: every item (not just the top N), with the same category / search / zoom filters.
+  if (tableView) {
+    let rows = viewAll.rows.filter((r) => (!searching || matches(r)) && (!state.zoom || r.cat === state.zoom));
+    if (searching) state.matches = [...rows].sort((a, b) => b.vol - a.vol);
+    renderTable(rows);
+    setCrumb(all, rows, searching, catOff, hiddenMatches);
+    buildLegend();
+    renderSide(viewAll, shown);
+    return;
+  }
 
   const byCat = new Map();
   for (const r of visible) {
@@ -557,6 +576,11 @@ function tileEl(r) {
       el.appendChild(pr);
     }
   }
+  if (!r.other && isWatched(r.id) && r.w >= 22 && r.h >= 18) {
+    const s = document.createElement("span");
+    s.className = "wmark"; s.textContent = "★"; s.title = "On your watchlist";
+    el.appendChild(s);
+  }
   if (r.other) {
     el.onclick = () => { state.zoom = r.cat; state.focus = null; render(); };
     el.title = `${r.items.length} less-traded ${r.cat} items. Click to show them all.`;
@@ -571,6 +595,187 @@ function tileEl(r) {
     el.onauxclick = (e) => { if (e.button === 1) window.open(poe2dbUrl(r.name), "_blank", "noopener"); };
   }
   return el;
+}
+
+// ----------------------------------------------------------------- watchlist
+// Starred items, saved in this browser (prefs.watch = { itemId: 1 }).
+function isWatched(id) { return !!(prefs.watch && prefs.watch[id]); }
+function toggleWatch(id) {
+  prefs.watch = prefs.watch || {};
+  if (prefs.watch[id]) delete prefs.watch[id]; else prefs.watch[id] = 1;
+  savePrefs();
+  render();
+  if (state.detail) renderDetail();
+}
+
+// --------------------------------------------------------------------- table
+// [key, header, tooltip, value used for sorting]
+const TCOLS = [
+  ["watch", "☆", "Your watchlist. Click a star to add or remove an item.", (r) => (isWatched(r.id) ? 1 : 0)],
+  ["name", "Item", "", (r) => r.name.toLowerCase()],
+  ["price", "Price", "Current price (median of the last 3 hours).", (r) => r.exNow],
+  ["c1", "1h", "Price change vs market over the last hour.", (r) => tableChange(r, 1)],
+  ["c24", "24h", "Price change vs market over the last 24 hours.", (r) => tableChange(r, 24)],
+  ["c168", "7d", "Price change vs market over the last 7 days.", (r) => tableChange(r, 168)],
+  ["vol", "Traded", "Value traded over the chosen time span (Change over).", (r) => r.vol],
+  ["spike", "Activity", "Trading in the last 3 hours vs an average hour before that.", (r) => r.spike],
+  ["depth", "Listed", "Value of all open orders right now (both sides).", (r) => (r.id === EX ? null : r.depth)],
+  ["buyers", "Buyers", "Share of open orders (by value) from buyers.", (r) => buyShare(r)],
+  ["stab", "Stability", "How much the price bounced hour to hour over 24h.", (r) => { const st = stability(r); return st ? st.move : null; }],
+];
+const SORT_KEYS = TCOLS.map((c) => c[0]);
+function defaultDir(key) { return key === "name" ? 1 : -1; }
+// Change vs market over W hours, cached on the row for this render.
+function tableChange(r, W) {
+  r._tc = r._tc || {};
+  if (!(W in r._tc)) r._tc[W] = changeFor(r, W, "market");
+  return r._tc[W];
+}
+// Sort rows by a value; missing values always go last, whatever the direction.
+function sortRows(rows, valueOf, dir) {
+  const missing = (x) => x == null || (typeof x === "number" && !isFinite(x));
+  return rows.map((r) => [r, valueOf(r)]).sort((a, b) => {
+    const ma = missing(a[1]), mb = missing(b[1]);
+    if (ma || mb) return ma === mb ? 0 : ma ? 1 : -1;
+    return (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) * dir;
+  }).map((x) => x[0]);
+}
+function renderTable(rows) {
+  const nWatched = rows.filter((r) => isWatched(r.id)).length;
+  if (state.watchOnly) rows = rows.filter((r) => isWatched(r.id));
+  const col = TCOLS.find((c) => c[0] === state.sort.key) || TCOLS[6];
+  rows = sortRows(rows, col[3], state.sort.dir);
+  const pctCell = (k, v) => `<td class="c-${k} ${cls(v)}">${v == null ? "–" : fmtPct(v * 100)}</td>`;
+  const body = rows.map((r) => {
+    const on = isWatched(r.id), bs = buyShare(r), st = stability(r);
+    return `<tr data-id="${esc(r.id)}">
+      <td class="c-watch"><button class="wstar${on ? " on" : ""}" data-w="${esc(r.id)}" aria-pressed="${on}" title="${on ? "Stop watching" : "Watch"}">${on ? "★" : "☆"}</button></td>
+      <td class="c-name"><div class="tname">${iconHtml(r, 22)}<div><b>${esc(r.name)}</b>${r.thin ? ` <span class="tag" title="${esc(HELP.thin)}">thin</span>` : ""}<small>${esc(r.cat)}</small></div></div></td>
+      <td class="c-price">${fmtPrice(r)}</td>
+      ${pctCell("c1", tableChange(r, 1))}${pctCell("c24", tableChange(r, 24))}${pctCell("c168", tableChange(r, 168))}
+      <td class="c-vol">${fmtEx(r.vol)}</td>
+      <td class="c-spike">${r.spike != null ? r.spike.toFixed(1) + "×" : "–"}</td>
+      <td class="c-depth">${r.id === EX || r.depth == null ? "–" : fmtEx(r.depth)}</td>
+      <td class="c-buyers ${bs == null ? "" : bs > 0.55 ? "up" : bs < 0.45 ? "down" : ""}">${bs == null ? "–" : Math.round(bs * 100) + "%"}</td>
+      <td class="c-stab">${st ? st.word : "–"}</td></tr>`;
+  }).join("");
+  const head = TCOLS.map(([k, label, tip]) => {
+    const sorted = k === state.sort.key;
+    const arrow = sorted ? (state.sort.dir === 1 ? " ▲" : " ▼") : "";
+    const text = k === "vol" ? `${label} ${winLabel()}` : label;
+    return `<th class="c-${k}${sorted ? " sorted" : ""}" data-k="${k}" title="${esc(tip ? tip + " Click to sort." : "Click to sort.")}"
+      aria-sort="${sorted ? (state.sort.dir === 1 ? "ascending" : "descending") : "none"}">${text}${arrow}</th>`;
+  }).join("");
+  $("table").innerHTML = `
+    <div class="tbar">
+      <span><b>${rows.length}</b> item${rows.length === 1 ? "" : "s"}</span>
+      <label class="wonly"><input type="checkbox" id="watchonly" ${state.watchOnly ? "checked" : ""}> Watching only <span class="muted">(${nWatched})</span></label>
+      <span class="thint">1h / 24h / 7d = change vs market · click a column to sort</span>
+    </div>
+    <div class="tscroll">${rows.length ? `<table class="mt ph-${state.window <= 6 ? "c1" : state.window <= 24 ? "c24" : "c168"}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty tempty">${state.watchOnly ? "No watched items here yet. Star ☆ items to add them." : "No items match."}</div>`}</div>`;
+}
+// One set of click handlers for the whole table (it's redrawn often).
+function wireTable() {
+  $("table").addEventListener("click", (e) => {
+    const star = e.target.closest(".wstar");
+    if (star) { e.stopPropagation(); toggleWatch(star.dataset.w); return; }
+    const th = e.target.closest("th[data-k]");
+    if (th) {
+      const k = th.dataset.k;
+      state.sort = k === state.sort.key ? { key: k, dir: -state.sort.dir } : { key: k, dir: defaultDir(k) };
+      render();
+      return;
+    }
+    const tr = e.target.closest("tr[data-id]");
+    if (tr) openDetail(tr.dataset.id);
+  });
+  $("table").addEventListener("change", (e) => {
+    if (e.target.id === "watchonly") { state.watchOnly = e.target.checked; render(); }
+  });
+}
+
+// --------------------------------------------------------------------- links
+// The address bar mirrors the view (#lg=…&w=168&v=table&item=Omen+of+Light), so a link
+// opens exactly what you were looking at. Personal settings (hidden categories, folded
+// sections, watchlist) stay out of links.
+const WINDOWS = [1, 6, 24, 72, 168];
+function hashFromState(st, itemName) {
+  const p = new URLSearchParams();
+  if (st.league && st.league !== st.defaultLeague) p.set("lg", st.league);
+  if (st.window !== 24) p.set("w", st.window);
+  if (st.currency !== "auto") p.set("cur", st.currency);
+  if (st.colour !== "market") p.set("col", st.colour);
+  if (st.view !== "map") p.set("v", st.view);
+  if (st.zoom) p.set("z", st.zoom);
+  if (st.search && st.search.trim()) p.set("q", st.search.trim());
+  if (st.view === "table" && (st.sort.key !== "vol" || st.sort.dir !== -1)) {
+    p.set("s", st.sort.key);
+    if (st.sort.dir !== defaultDir(st.sort.key)) p.set("d", st.sort.dir === 1 ? "asc" : "desc");
+  }
+  if (itemName) p.set("item", itemName);
+  return p.toString();
+}
+// Reads a hash back. Anything unknown or invalid is ignored, so old or edited links still open.
+function stateFromHash(hash, leagues) {
+  const p = new URLSearchParams(String(hash || "").replace(/^#/, ""));
+  const out = {};
+  const pick = (k, ok, conv = (x) => x) => { const v = p.get(k); if (v != null && ok.includes(conv(v))) return conv(v); };
+  const lg = pick("lg", leagues); if (lg) out.league = lg;
+  const w = pick("w", WINDOWS, Number); if (w) out.window = w;
+  const cur = pick("cur", ["auto", "ex", "div", "ch"]); if (cur) out.currency = cur;
+  const col = pick("col", ["market", "demand"]); if (col) out.colour = col;
+  const v = pick("v", ["map", "table"]); if (v) out.view = v;
+  if (p.get("z")) out.zoom = p.get("z");
+  if (p.get("q")) out.search = p.get("q");
+  const s = pick("s", SORT_KEYS);
+  if (s) out.sort = { key: s, dir: p.get("d") === "asc" ? 1 : p.get("d") === "desc" ? -1 : defaultDir(s) };
+  if (p.get("item")) out.item = p.get("item");
+  return out;
+}
+let applyingHash = false, skipPop = false;
+function writeHash(push = false) {
+  if (!state.data || applyingHash) return;
+  const row = state.detail && state.rowsById && state.rowsById.get(state.detail.id);
+  const h = hashFromState(state, row ? row.name : null);
+  const url = location.pathname + location.search + (h ? "#" + h : "");
+  if (url === location.pathname + location.search + location.hash && !push) return;
+  if (push) history.pushState({ detail: 1 }, "", url);
+  else history.replaceState(history.state, "", url);
+}
+// Show whatever the address bar describes (on load, and on Back / Forward).
+function applyHash() {
+  const { item, ...rest } = stateFromHash(location.hash, Object.keys(state.data.leagues));
+  const leagueBefore = state.league;
+  applyingHash = true;
+  Object.assign(state, { league: state.defaultLeague, window: 24, currency: "auto", colour: "market", view: "map",
+                         zoom: null, search: "", sort: { key: "vol", dir: -1 }, focus: null }, rest);
+  syncControls();
+  render();
+  if (state.league !== leagueBefore) buildCatMenu();
+  applyingHash = false;
+  const row = item && [...state.rowsById.values()].find((r) => r.name === item);
+  if (row) openDetail(row.id, { push: false });
+  else if (state.detail) { state.detail = null; $("detail").hidden = true; }
+  writeHash();
+}
+// Make the header controls show the current state (after reading a link).
+function syncControls() {
+  const seg = (id, v) => $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(v)));
+  seg("window", state.window); seg("cur", state.currency); seg("colour", state.colour); seg("view", state.view);
+  $("search").value = state.search;
+  $("league").value = state.league;
+}
+async function copyLink(btn) {
+  const url = location.href;
+  try { await navigator.clipboard.writeText(url); }
+  catch {
+    const t = document.createElement("textarea");
+    t.value = url; document.body.appendChild(t); t.select();
+    try { document.execCommand("copy"); } finally { t.remove(); }
+  }
+  btn.textContent = "Link copied ✓";
+  setTimeout(() => { btn.textContent = "Copy link"; }, 1600);
 }
 
 // ------------------------------------------------------------------- sidebar
@@ -623,7 +828,8 @@ function renderSide(all, shown) {
         <div class="bar"><i style="${x.c >= 0 ? `left:50%;width:${w}%;background:var(--up)` : `right:50%;width:${w}%;background:var(--down)`}"></i></div>
         <span class="v ${cls(x.c)}">${fmtPct(x.c)}</span></div>`;
     }).join("");
-  side.innerHTML = state.colour === "demand" ? kpis + demandSide(all, item) : kpis +
+  const watch = section("watch", `Watching <small>${state.colour === "demand" ? "buyer share" : modeShort}</small>`, watchRows(item));
+  side.innerHTML = state.colour === "demand" ? kpis + watch + demandSide(all, item) : kpis + watch +
     section("gainers", `Top gainers <small>${modeShort}</small>`, gainers.map((r) => item(r, pct(r))).join("") || none("None")) +
     section("losers", `Top losers <small>${modeShort}</small>`, (losers.map((r) => item(r, pct(r))).join("") || none("None")) +
       (thinHidden ? `<div class="empty" style="margin-top:4px">${thinHidden} thin markets left out (under ${THIN_DEPTH} ex listed).</div>` : "")) +
@@ -651,6 +857,17 @@ function renderSide(all, shown) {
   side.querySelectorAll(".catrow").forEach((el) => {
     el.onclick = () => { state.zoom = el.dataset.zoom; state.focus = null; render(); };
   });
+}
+
+// Rows for the "Watching" sidebar section (starred items), or a hint on how to star some.
+function watchRows(item) {
+  const ids = Object.keys(prefs.watch || {});
+  if (!ids.length) return `<div class="empty">Star ☆ an item in its detail view or in the table to follow it here.</div>`;
+  const rows = ids.map((id) => state.rowsById.get(id)).filter(Boolean).sort((a, b) => b.vol - a.vol);
+  const missing = ids.length - rows.length;
+  return rows.map((r) => { const c = changeOf(r);
+      return item(r, `<span class="${cls(c)}">${fmtMetric(c)}</span><small>${fmtEx(r.vol)}</small>`); }).join("") +
+    (missing ? `<div class="empty">${missing} watched item${missing === 1 ? "" : "s"} not traded recently.</div>` : "");
 }
 
 // The icon for a category row: its most-traded item that has a real icon (else a drawn one).
@@ -802,15 +1019,20 @@ function sparkline(full, unit, r) {
 // --------------------------------------------------------------- detail view
 const RANGES = [[24, "24h"], [72, "3 days"], [168, "7 days"], [720, "30 days"]];
 
-function openDetail(id) {
+// Opening an item adds a browser history step, so Back closes it again.
+function openDetail(id, { push = true } = {}) {
   if (!state.rowsById.has(id)) return;
   const n = state.data.hours.length;
   state.detail = { id, range: Math.min(168, n), hover: null };
   renderDetail();
+  writeHash(push && !(history.state && history.state.detail));
 }
 function closeDetail() {
+  if (!state.detail) return;
   state.detail = null;
   $("detail").hidden = true;
+  if (history.state && history.state.detail) { skipPop = true; history.back(); }
+  else writeHash();
 }
 
 function renderDetail() {
@@ -838,7 +1060,8 @@ function renderDetail() {
   $("dbody").innerHTML = `
     <div class="dhead">
       ${iconHtml(r, 48)}
-      <div class="dtitle"><b><a href="${esc(poe2dbUrl(r.name))}" target="_blank" rel="noopener noreferrer" title="Open on poe2db.tw">${esc(r.name)}</a></b><small>${esc(r.cat)}${r.thin ? ` · <span class="tag" title="${esc(HELP.thin)}">thin market</span>` : ""}${(() => { const x = extremeOf(r, view); return x ? ` · <span class="xbadge ${x.kind}">${x.kind === "high" ? "▲" : "▼"} ${x.label} ${x.kind}</span>` : ""; })()}</small></div>
+      <div class="dtitle"><b><a href="${esc(poe2dbUrl(r.name))}" target="_blank" rel="noopener noreferrer" title="Open on poe2db.tw">${esc(r.name)}</a>
+        <button class="dstar${isWatched(r.id) ? " on" : ""}" id="dstar" aria-pressed="${isWatched(r.id)}" title="${isWatched(r.id) ? "Stop watching" : "Watch this item: it shows in the sidebar and gets a ★ on the map"}">${isWatched(r.id) ? "★" : "☆"}</button></b><small>${esc(r.cat)}${r.thin ? ` · <span class="tag" title="${esc(HELP.thin)}">thin market</span>` : ""}${(() => { const x = extremeOf(r, view); return x ? ` · <span class="xbadge ${x.kind}">${x.kind === "high" ? "▲" : "▼"} ${x.label} ${x.kind}</span>` : ""; })()}</small></div>
       <div class="dprice"><b>${fmtPrice(r, undefined, displayUnit() === "ch" ? "chaos" : undefined)}</b><small>${otherPrices(r, "chaos")}</small></div>
       <button class="dclose" id="dclose" title="Close (Esc)">×</button>
     </div>
@@ -849,7 +1072,7 @@ function renderDetail() {
       <span class="seg" id="dtabs">${CHART_TABS.map(([v, l]) =>
         `<button data-v="${v}" class="${v === (state.chartTab || "price") ? "on" : ""}">${l}</button>`).join("")}</span>
       <label class="dadj"><input type="checkbox" id="dadjust" ${state.adjust ? "checked" : ""}> Adjust for market ${info(HELP.adjust)}</label>
-      <span class="dlinks"><a id="donmap" class="link">Show on map</a>
+      <span class="dlinks"><a id="dcopy" class="link" title="Copy a link to this item, to share it">Copy link</a><a id="donmap" class="link">Show on map</a>
       <a class="link ext" href="${esc(poe2dbUrl(r.name))}" target="_blank" rel="noopener noreferrer"
         title="Open this item on poe2db.tw">poe2db ↗</a></span>
     </div>
@@ -880,7 +1103,9 @@ function renderDetail() {
     drawDetailChart(r, ser.s, unit, view);
   }));
   $("dclose").onclick = closeDetail;
-  $("donmap").onclick = () => { const cat = r.cat; closeDetail(); state.zoom = cat; state.focus = r.id; render(); };
+  $("donmap").onclick = () => { const cat = r.cat; closeDetail(); state.view = "map"; syncControls(); state.zoom = cat; state.focus = r.id; render(); };
+  $("dstar").onclick = () => toggleWatch(r.id);
+  $("dcopy").onclick = () => copyLink($("dcopy"));
   $("drange").querySelectorAll("button").forEach((b) => (b.onclick = () => { d.range = Math.min(+b.dataset.v, n); renderDetail(); }));
   $("dadjust").onchange = (e) => { state.adjust = e.target.checked; renderDetail(); };
 }
@@ -1298,6 +1523,7 @@ function fillLeagues() {
   const names = Object.keys(state.data.leagues);
   sel.innerHTML = "";
   for (const name of names) sel.add(new Option(name, name));
+  state.defaultLeague = names[0];               // busiest league; links leave it out
   if (!names.includes(state.league)) state.league = names[0];
   sel.value = state.league;
 }
@@ -1334,6 +1560,12 @@ async function init() {
   segment("window", "window", Number);
   segment("cur", "currency");
   segment("colour", "colour");
+  segment("view", "view");
+  wireTable();
+  addEventListener("popstate", () => {
+    if (skipPop) { skipPop = false; writeHash(); return; }   // our own Back after closing an item
+    applyHash();
+  });
   // Phones start with fewer tiles (Top 50); the Layout menu still offers 150 / 300 / All.
   if (matchMedia("(max-width: 599px)").matches) {
     const b = $("topn").querySelector("button");
@@ -1366,7 +1598,7 @@ async function init() {
   $("catall").onclick = () => { prefs.hiddenCats = {}; savePrefs(); buildCatMenu(); render(); };
   $("catnone").onclick = () => { prefs.hiddenCats = Object.fromEntries(allCats().map((c) => [c, 1])); savePrefs(); buildCatMenu(); render(); };
   let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 120); });
-  render();
+  applyHash();          // also does the first render
   buildCatMenu();
   showFreshness();
   setInterval(showFreshness, 60 * 1000);

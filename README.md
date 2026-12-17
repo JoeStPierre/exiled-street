@@ -31,6 +31,13 @@ See at a glance what's rising, what's falling and what everyone is trading.
 - **Categories:** hide the categories you don't care about. **Layout:** how many items to show
   and how tiles are sized.
 - **Search:** type to filter (`/` jumps to the search box, Enter opens the top match).
+- **Table view:** switch from Map to Table to see every item in a list: price, change over 1h,
+  24h and 7d, amount traded, activity, listed value, buyer share and stability. Click a column
+  to sort.
+- **Watchlist:** star ☆ an item (in its detail view or in the table) to follow it. Starred items
+  show at the top of the sidebar and get a small ★ on the map. Saved in your browser only.
+- **Share a view:** the address bar always matches what you're looking at (league, time span,
+  currency, search, open item…), so you can copy it, or use **Copy link** in an item's detail view.
 - Works on phones and tablets too.
 
 ## Where the data comes from

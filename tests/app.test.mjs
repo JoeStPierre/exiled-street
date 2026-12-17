@@ -1,4 +1,4 @@
-// Tests for the map math in app.js. Run:  node --test tests
+// Tests for the map math, links and table sorting in app.js. Run:  node --test tests/app.test.mjs
 // app.js is a browser script, so it's loaded into a sandbox with a fake page around it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ function loadApp() {
     apply: () => fakeEl,
   });
   const ctx = vm.createContext({
-    console, Math, JSON, Date, Map, Set, Proxy, isFinite, Number, String, Array, Object, CSS: { escape: (s) => s },
+    console, Math, JSON, Date, Map, Set, Proxy, isFinite, Number, String, Array, Object, URLSearchParams, CSS: { escape: (s) => s },
     document: { getElementById: () => fakeEl, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
     localStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false }),
@@ -97,4 +97,36 @@ test("a league younger than the window still gets changes (from its first hours)
   assert.equal(r.hours, 20);
   assert.ok(r.rows > 0);
   assert.ok(r.star != null && isFinite(r.star));
+});
+
+test("links: the address bar round-trips the view", () => {
+  const base = `{ league: "Main", defaultLeague: "Main", window: 24, currency: "auto", colour: "market",
+                  view: "map", zoom: null, search: "", sort: { key: "vol", dir: -1 } }`;
+  // Default view: empty hash, so plain links stay short.
+  assert.equal(app(`hashFromState(${base}, null)`), "");
+  const st = `Object.assign(${base}, { league: "HC Main", window: 168, currency: "div", colour: "demand",
+               view: "table", zoom: "Currency", search: "omen", sort: { key: "c24", dir: 1 } })`;
+  const h = app(`hashFromState(${st}, "Omen of Light")`);
+  assert.equal(h, "lg=HC+Main&w=168&cur=div&col=demand&v=table&z=Currency&q=omen&s=c24&d=asc&item=Omen+of+Light");
+  const back = app(`JSON.stringify(stateFromHash("#${h}", ["Main", "HC Main"]))`);
+  assert.deepEqual(JSON.parse(back), { league: "HC Main", window: 168, currency: "div", colour: "demand", view: "table",
+    zoom: "Currency", search: "omen", sort: { key: "c24", dir: 1 }, item: "Omen of Light" });
+  // The sort only goes in the link in table view, and its direction only when it isn't the usual one.
+  assert.equal(app(`hashFromState(Object.assign(${base}, { sort: { key: "c24", dir: -1 } }), null)`), "");
+  assert.equal(app(`hashFromState(Object.assign(${base}, { view: "table", sort: { key: "name", dir: 1 } }), null)`), "v=table&s=name");
+});
+
+test("links: bad or unknown values are ignored", () => {
+  const out = JSON.parse(app(`JSON.stringify(stateFromHash("#lg=Nope&w=5&cur=gold&col=x&v=grid&s=hack&d=asc&foo=1", ["Main"]))`));
+  assert.deepEqual(out, {});
+  assert.deepEqual(JSON.parse(app(`JSON.stringify(stateFromHash("", ["Main"]))`)), {});
+});
+
+test("table sorting: both directions, missing values always last", () => {
+  const rows = `[{ id: "a", v: 3 }, { id: "b", v: null }, { id: "c", v: 10 }, { id: "d", v: NaN }, { id: "e", v: -1 }]`;
+  assert.equal(app(`sortRows(${rows}, (r) => r.v, -1).map((r) => r.id).join("")`), "caebd");
+  assert.equal(app(`sortRows(${rows}, (r) => r.v, 1).map((r) => r.id).join("")`), "eacbd");
+  assert.equal(app(`sortRows([{ n: "b" }, { n: "a" }, { n: "c" }], (r) => r.n, 1).map((r) => r.n).join("")`), "abc");
+  assert.equal(app(`defaultDir("name")`), 1);
+  assert.equal(app(`defaultDir("vol")`), -1);
 });
