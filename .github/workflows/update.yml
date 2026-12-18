@@ -4,8 +4,9 @@
 name: Update prices and publish
 
 on:
-  schedule:
-    - cron: "12 * * * *"        # 12 minutes past every hour (GitHub may start it a bit later)
+  # Hourly updates are paused. To resume, uncomment the next two lines.
+  # schedule:
+  #   - cron: "12 * * * *"        # 12 minutes past every hour (GitHub may start it a bit later)
   workflow_dispatch:             # "Run workflow" button in the Actions tab
   push:
     branches: [main]
